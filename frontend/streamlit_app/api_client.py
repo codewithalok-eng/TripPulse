@@ -176,6 +176,31 @@ class BackendAPIClient:
     def list_organization_members(self, organization_id: str) -> list[dict[str, Any]]:
         return self._request("GET", f"/organizations/{organization_id}/members/")
 
+    def list_organization_invitations(self, organization_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/organizations/{organization_id}/invitations/")
+
+    def invite_organization_member(
+        self, organization_id: str, *, email: str, role_code: str
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/organizations/{organization_id}/invitations/",
+            json_body={"email": email, "role_code": role_code},
+        )
+
+    def update_organization_member(
+        self,
+        organization_id: str,
+        member_id: str,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        payload = {k: v for k, v in fields.items() if v is not None}
+        return self._request(
+            "PATCH",
+            f"/organizations/{organization_id}/members/{member_id}/",
+            json_body=payload,
+        )
+
     # ------------------------------------------
     # Hotels & Configuration
     # ------------------------------------------
@@ -354,6 +379,26 @@ class BackendAPIClient:
 
     def get_super_admin_failed_jobs(self) -> dict[str, Any]:
         return self._request("GET", "/super-admin/failed-jobs/")
+
+    def list_super_admin_hotels(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/super-admin/hotels/")
+
+    def list_super_admin_plans(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/super-admin/plans/")
+
+    def update_super_admin_plan(self, plan_id: str, **fields: Any) -> dict[str, Any]:
+        payload = {k: v for k, v in fields.items() if v is not None}
+        return self._request("PATCH", f"/super-admin/plans/{plan_id}/", json_body=payload)
+
+    def list_super_admin_sources(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/super-admin/sources/")
+
+    def update_super_admin_source(self, source_id: str, **fields: Any) -> dict[str, Any]:
+        payload = {k: v for k, v in fields.items() if v is not None}
+        return self._request("PATCH", f"/super-admin/sources/{source_id}/", json_body=payload)
+
+    def list_audit_logs(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/audit/", params=params)
 
     def get_reports_summary(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/reports/summary/", params=params)

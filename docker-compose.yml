@@ -31,6 +31,25 @@ services:
     networks:
       - app_net
 
+  flyway:
+    image: flyway/flyway:10-alpine
+    profiles: ["flyway"]
+    command:
+      - -url=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-trippulse}
+      - -user=${POSTGRES_USER:-postgres}
+      - -password=${POSTGRES_PASSWORD:-postgres}
+      - -baselineOnMigrate=true
+      - -baselineVersion=1
+      - -locations=filesystem:/flyway/sql
+      - migrate
+    volumes:
+      - ./infrastructure/flyway/sql:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - app_net
+
   backend:
     build:
       context: .

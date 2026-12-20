@@ -17,7 +17,12 @@ def _format_contacts(contacts: list[dict]) -> str:
     return " | ".join(parts) if parts else "No public contact details"
 
 
-def render_leads_page(client: BackendAPIClient) -> None:
+def render_leads_page(
+    client: BackendAPIClient,
+    *,
+    permissions: frozenset[str] = frozenset({"leads.view", "crm.manage", "leads.assign", "reports.export"}),
+    organization_id: str | None = None,
+) -> None:
     st.header("Qualified Hotel Leads & Evidence Inspector")
 
     try:
@@ -47,7 +52,10 @@ def render_leads_page(client: BackendAPIClient) -> None:
         has_phone = f5.checkbox("Has Valid Phone / WhatsApp")
         has_email = f6.checkbox("Has Valid Email")
         hide_dups = f7.checkbox("Hide Duplicate Ads", value=True)
-        export_clicked = f8.button("Export Filtered Excel (.xlsx)")
+        can_export = "reports.export" in permissions
+        export_clicked = (
+            f8.button("Export Filtered Excel (.xlsx)") if can_export else False
+        )
 
     filters = {
         "hotel": hotel_options[selected_hotel_label],
@@ -168,6 +176,34 @@ def render_leads_page(client: BackendAPIClient) -> None:
 
         st.divider()
         st.subheader("CRM Pipeline & Activity History")
+        if "leads.assign" in permissions and organization_id:
+            try:
+                members = client.list_organization_members(organization_id)
+                active_members = [m for m in members if m.get("is_active")]
+                if active_members:
+                    assignee_map = {
+                        f"{m.get('user_full_name') or m['user_email']} ({m['role_code']})": m["user"]
+                        for m in active_members
+                    }
+                    with st.form(f"assign_lead_form_{detail['id']}"):
+                        ac1, ac2 = st.columns([3, 1])
+                        chosen_member = ac1.selectbox(
+                            "Assign Lead to Sales Executive / Manager",
+                            options=list(assignee_map.keys()),
+                        )
+                        if ac2.form_submit_button("Assign Lead"):
+                            try:
+                                client.assign_lead(
+                                    detail["id"],
+                                    assigned_to_user_id=assignee_map[chosen_member],
+                                )
+                                st.success("Lead assigned.")
+                                st.rerun()
+                            except APIError as exc:
+                                st.error(exc.message)
+            except APIError:
+                pass
+
         crm_col1, crm_col2 = st.columns(2)
         with crm_col1, st.form(f"crm_status_form_{detail['id']}"):
             statuses = [
