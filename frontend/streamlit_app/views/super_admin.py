@@ -5,6 +5,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_super_admin_page(client: BackendAPIClient) -> None:
+    """Render the platform-wide Super Admin console (Orgs, Hotels, Plans, Sources, Failed Jobs, Audit)."""
     st.header("SaaS Platform Super Admin Console")
 
     try:

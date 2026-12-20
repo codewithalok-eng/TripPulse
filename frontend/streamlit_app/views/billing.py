@@ -5,6 +5,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_billing_page(client: BackendAPIClient) -> None:
+    """Display active subscription usage quotas, plan catalog, checkout, and payment history."""
     st.header("Subscription Plan & Usage Quotas")
 
     try:

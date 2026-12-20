@@ -10,6 +10,7 @@ def render_team_page(
     organization_id: str,
     actor_role_code: str,
 ) -> None:
+    """Render organization member management and email invitation workflows (ORG_OWNER / ORG_ADMIN)."""
     st.header("Team Members & Staff Invitations")
 
     try:

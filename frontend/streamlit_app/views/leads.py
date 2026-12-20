@@ -23,6 +23,7 @@ def render_leads_page(
     permissions: frozenset[str] = frozenset({"leads.view", "crm.manage", "leads.assign", "reports.export"}),
     organization_id: str | None = None,
 ) -> None:
+    """Inspect qualified hotel leads, grounded evidence, contacts, Excel export, and CRM actions."""
     st.header("Qualified Hotel Leads & Evidence Inspector")
 
     try:

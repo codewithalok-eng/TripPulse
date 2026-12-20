@@ -64,8 +64,10 @@ def create_export_job(
 def execute_export_job(*, export_job_id: UUID | str) -> ReportExportJob:
     """Execute a ReportExportJob idempotently and write a safe .xlsx file."""
     with transaction.atomic():
+        # Lock only reports_export_job (`of=("self",)`): `hotel` is nullable so PostgreSQL
+        # forbids `FOR UPDATE` across the outer-joined `hotels_hotel_profile` table.
         job = (
-            ReportExportJob.objects.select_for_update()
+            ReportExportJob.objects.select_for_update(of=("self",))
             .select_related("organization", "hotel")
             .filter(id=export_job_id)
             .first()

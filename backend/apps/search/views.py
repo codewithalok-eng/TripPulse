@@ -24,13 +24,17 @@ from common.pagination import StandardPageNumberPagination
 
 
 class SearchJobListCreateView(APIView):
+    """List tenant SearchJobs or dispatch a new Web/Social discovery run."""
+
     def get_permissions(self):
+        # Any active org member may inspect search history; triggering requires `search.manage`.
         if self.request.method == "POST":
             return [IsAuthenticated(), HasOrganizationPermission("search.manage")]
         return [IsAuthenticated(), IsOrganizationMember()]
 
     @extend_schema(responses={200: SearchJobSummarySerializer(many=True)})
     def get(self, request: Request) -> Response:
+        """Return paginated SearchJobs scoped to the active organization."""
         qs = list_search_jobs_for_organization(organization=request.organization)  # type: ignore[attr-defined]
         filtered = SearchJobFilter(request.query_params, queryset=qs).qs
         paginator = StandardPageNumberPagination()
@@ -42,6 +46,7 @@ class SearchJobListCreateView(APIView):
 
     @extend_schema(request=SearchJobCreateSerializer, responses={201: SearchJobDetailSerializer})
     def post(self, request: Request) -> Response:
+        """Create a quota-checked SearchJob (idempotent via Idempotency-Key header)."""
         serializer = SearchJobCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         idem_key = request.headers.get("Idempotency-Key", "")

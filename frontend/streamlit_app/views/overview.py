@@ -5,6 +5,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_overview_page(client: BackendAPIClient) -> None:
+    """Render organization/hotel KPI cards, hotel comparison table, and daily lead chart."""
     st.header("Executive Lead Intelligence Overview")
 
     try:

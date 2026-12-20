@@ -5,6 +5,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_searches_page(client: BackendAPIClient) -> None:
+    """Trigger multi-source Web/Social discovery jobs and inspect generated queries & URLs."""
     st.header("Search Discovery & Monitoring")
 
     try:

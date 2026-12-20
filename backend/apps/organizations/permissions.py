@@ -16,7 +16,15 @@ def resolve_tenant_from_request(
     *,
     url_organization_id: UUID | str | None = None,
 ) -> tuple[Organization, OrganizationMembership]:
-    """Resolve and validate the active organization and membership for a request."""
+    """
+    Resolve and validate the active tenant Organization and membership for an API call.
+
+    Resolution priority:
+    1. Reject mismatch if both URL `organization_id` and `X-Organization-ID` header exist.
+    2. Use explicit `X-Organization-ID` (or URL `organization_id`) and verify active membership.
+    3. Auto-select if the authenticated user belongs to exactly one active organization.
+    4. Require `X-Organization-ID` with 400 if the user belongs to multiple organizations.
+    """
     user = request.user
     if not isinstance(user, User) or not user.is_authenticated:
         raise TenantIsolationError("Authentication is required.")

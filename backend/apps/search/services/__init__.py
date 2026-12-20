@@ -38,6 +38,7 @@ def canonicalize_url(raw_url: str) -> str:
     scheme = (parsed.scheme or "https").lower()
     netloc = parsed.netloc.lower()
     path = parsed.path.rstrip("/") or "/"
+    # Strip tracking query parameters so identical URLs from different campaigns deduplicate cleanly.
     filtered_params = [
         (k, v)
         for k, v in parse_qsl(parsed.query, keep_blank_values=False)
@@ -197,6 +198,7 @@ def create_and_dispatch_search_job(
         from apps.search.tasks import execute_search_job_task
 
         job_id_str = str(job.id)
+        # Dispatch only after DB commit so the worker never reads an uncommitted SearchJob row.
         transaction.on_commit(lambda: execute_search_job_task.delay(job_id_str))
 
     return job

@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+# Ensure `frontend/` is on sys.path so `streamlit run frontend/streamlit_app/app.py`
+# resolves `streamlit_app.*` imports even when PYTHONPATH is unset.
 _FRONTEND_ROOT = str(Path(__file__).resolve().parent.parent)
 if _FRONTEND_ROOT not in sys.path:
     sys.path.insert(0, _FRONTEND_ROOT)
@@ -45,6 +47,7 @@ def _sync_client_tokens(client: BackendAPIClient) -> None:
 
 
 def _render_auth_screen(client: BackendAPIClient) -> None:
+    """Render public Sign In, Registration, Email Verification, and Website Tour tabs."""
     st.title("TripPulse — AI Hotel Lead Intelligence & Business Development SaaS")
     st.caption("AI-powered group travel lead discovery for independent hotels & hospitality chains")
 
@@ -103,6 +106,7 @@ def _render_auth_screen(client: BackendAPIClient) -> None:
 
 
 def main() -> None:
+    """Authenticate the session, resolve RBAC role context, and route to the active screen."""
     client = _get_client()
 
     if not st.session_state.get("access_token"):

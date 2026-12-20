@@ -5,6 +5,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_crm_performance_page(client: BackendAPIClient) -> None:
+    """Display per-executive lead assignment, outreach, conversion rate, and booking value."""
     st.header("Sales Team CRM Performance")
     try:
         rows = client.get_crm_performance()

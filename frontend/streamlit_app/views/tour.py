@@ -114,7 +114,12 @@ TOUR_STEP_LABELS: tuple[str, ...] = tuple(
 
 
 def set_tour_step(new_idx: int, *, navigate_page: bool = False) -> int:
-    """Update tour step index and keep radio/navigation widget state synchronized."""
+    """
+    Update tour step index and keep radio/navigation widget state synchronized.
+
+    Streamlit ignores `index=` once a widget `key` exists in `session_state`, so
+    `on_click` callbacks update the radio keys directly prior to the next rerun.
+    """
     bounded = max(0, min(int(new_idx), len(TOUR_STEPS) - 1))
     label = TOUR_STEP_LABELS[bounded]
     st.session_state["tour_step_idx"] = bounded

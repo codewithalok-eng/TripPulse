@@ -6,6 +6,7 @@ from streamlit_app.api_client import APIError, BackendAPIClient
 
 
 def render_hotels_page(client: BackendAPIClient) -> None:
+    """Manage hotel profiles, geocoded coordinates, search date/size configs, and keywords."""
     st.header("Hotel Profiles & Search Preferences")
 
     tab_list, tab_create = st.tabs(["Configured Hotels", "Register New Hotel"])

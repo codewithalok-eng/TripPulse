@@ -243,6 +243,8 @@ def collect_for_search_result(
     if sr is None:
         return None
 
+    # Social APIs (e.g., YouTube videos.list) already include the untruncated post/video text,
+    # avoiding fragile scraping of JS-rendered pages while still preserving canonical URLs.
     prefetched_body = ""
     prefetched_meta: dict[str, Any] | None = None
     if sr.source.source_type == SourceType.SOCIAL_API and isinstance(sr.raw_metadata, dict):

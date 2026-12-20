@@ -20,10 +20,13 @@ from common.pagination import StandardPageNumberPagination
 
 
 class LeadListView(APIView):
+    """List tenant-scoped hotel LeadMatch opportunities with filter & pagination support."""
+
     permission_classes = [IsAuthenticated, IsOrganizationMember]
 
     @extend_schema(responses={200: LeadMatchSummarySerializer(many=True)})
     def get(self, request: Request) -> Response:
+        """Return filtered LeadMatches belonging strictly to the active organization."""
         qs = list_leads_for_organization(organization=request.organization)  # type: ignore[attr-defined]
         filtered = LeadMatchFilter(request.query_params, queryset=qs).qs
         paginator = StandardPageNumberPagination()
@@ -35,6 +38,8 @@ class LeadListView(APIView):
 
 
 class LeadDetailView(APIView):
+    """Retrieve a single LeadMatch including score reasons, itinerary, and contacts."""
+
     permission_classes = [IsAuthenticated, IsOrganizationMember]
 
     @extend_schema(responses={200: LeadMatchDetailSerializer})
@@ -47,6 +52,8 @@ class LeadDetailView(APIView):
 
 
 class RescoreLeadsView(APIView):
+    """Recalculate lead scores for a hotel after scoring weights or capacity change."""
+
     permission_classes = [IsAuthenticated, HasOrganizationPermission]
     required_org_permission = "hotels.manage"
 
