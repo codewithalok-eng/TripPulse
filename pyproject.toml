@@ -1,0 +1,72 @@
+[project]
+name = "trippulse"
+version = "0.1.0"
+description = "TripPulse — AI-Powered Multi-Tenant Hotel Lead Intelligence & Business Development SaaS Platform"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "django>=5.2,<5.3",
+    "djangorestframework>=3.15,<4.0",
+    "djangorestframework-simplejwt>=5.4,<6.0",
+    "django-filter>=24.3,<26.0",
+    "drf-spectacular>=0.28,<1.0",
+    "django-cors-headers>=4.6,<5.0",
+    "pydantic>=2.10,<3.0",
+    "pydantic-settings>=2.7,<3.0",
+    "argon2-cffi>=23.1,<24.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "celery>=5.4,<6.0",
+    "redis>=5.2,<6.0",
+    "django-celery-beat>=2.7,<3.0",
+    "gunicorn>=23.0,<24.0",
+    "whitenoise>=6.8,<7.0",
+    "openai>=1.58,<2.0",
+    "httpx>=0.28,<1.0",
+    "beautifulsoup4>=4.12,<5.0",
+    "lxml>=5.3,<6.0",
+    "phonenumbers>=8.13,<9.0",
+    "rapidfuzz>=3.10,<4.0",
+    "python-dateutil>=2.9,<3.0",
+    "pandas>=2.2,<3.0",
+    "openpyxl>=3.1,<4.0",
+    "razorpay>=1.4,<2.0",
+    "sentry-sdk[django]>=2.19,<3.0",
+    "python-json-logger>=3.2,<4.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8,<1.0",
+    "pytest>=8.3,<9.0",
+    "pytest-django>=4.9,<5.0",
+    "pytest-cov>=6.0,<7.0",
+    "factory-boy>=3.3,<4.0",
+    "respx>=0.21,<1.0",
+    "ipython>=8.30,<9.0",
+]
+frontend = [
+    "streamlit>=1.41,<2.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["backend", "frontend"]
+exclude = ["**/migrations/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "DJ"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "common", "config", "integrations", "streamlit_app"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.testing"
+pythonpath = ["backend", "frontend"]
+testpaths = ["backend", "frontend/streamlit_app/tests"]
+python_files = ["test_*.py", "*_tests.py"]
+addopts = "-ra --strict-markers --cov=backend/apps --cov=backend/integrations --cov=backend/common --cov-report=term-missing"
+
+[tool.coverage.run]
+omit = ["*/migrations/*", "*/tests/*", "backend/config/*"]
