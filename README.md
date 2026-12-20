@@ -37,9 +37,10 @@ uv run streamlit run frontend/streamlit_app/app.py --server.port 8501
 ```
 
 **Local Demo Accounts** (seeded only when `DEBUG=True` via `seed_demo_data`):
-- **Hotel Nexus Owner**: `owner@hotelnexus.demo` / `DemoPass!2026`
-- **Hotel Sales Executive**: `sales@hotelnexus.demo` / `DemoPass!2026`
-- **SaaS Super Admin**: `super@hotelnexus.demo` / `DemoPass!2026`
+- **Nexus Hospitality Owner (Hotel Nexus Lucknow & Varanasi)**: `owner@nexushospitality.demo` / `DemoPass!2026`
+- **Hotel Nexus Sales Executive**: `sales@nexushospitality.demo` / `DemoPass!2026`
+- **Awadh Heritage Stays Owner (Awadh Palace Inn)**: `owner@awadhstays.demo` / `DemoPass!2026`
+- **TripPulse SaaS Super Admin**: `admin@trippulse.demo` / `DemoPass!2026`
 
 ## Quick Start (Docker Compose — Development)
 

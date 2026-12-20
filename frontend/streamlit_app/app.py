@@ -65,8 +65,9 @@ def _render_auth_screen(client: BackendAPIClient) -> None:
                 except APIError as exc:
                     st.error(f"{exc.code}: {exc.message}")
         st.caption(
-            "Local Demo Account (after `manage.py seed_demo_data`): "
-            "`owner@hotelnexus.demo` / `DemoPass!2026` (Super Admin: `super@hotelnexus.demo`)"
+            "Local Demo Accounts (after `manage.py seed_demo_data`): "
+            "Hotel Nexus Owner `owner@nexushospitality.demo` | "
+            "Super Admin `admin@trippulse.demo` (password: `DemoPass!2026`)"
         )
 
     with tab_register, st.form("register_form"):
