@@ -108,12 +108,45 @@ TOUR_STEPS: tuple[TourStep, ...] = (
     ),
 )
 
+TOUR_STEP_LABELS: tuple[str, ...] = tuple(
+    f"{step.step_number}. {step.title}" for step in TOUR_STEPS
+)
+
+
+def set_tour_step(new_idx: int, *, navigate_page: bool = False) -> int:
+    """Update tour step index and keep radio/navigation widget state synchronized."""
+    bounded = max(0, min(int(new_idx), len(TOUR_STEPS) - 1))
+    label = TOUR_STEP_LABELS[bounded]
+    st.session_state["tour_step_idx"] = bounded
+    st.session_state["public_tour_step_radio"] = label
+    st.session_state["auth_tour_step_radio"] = label
+    if navigate_page:
+        target = TOUR_STEPS[bounded].target_page
+        st.session_state["nav_page"] = target
+        st.session_state["main_nav_radio"] = target
+    return bounded
+
+
+def _on_tour_radio_change(radio_key: str) -> None:
+    chosen = st.session_state.get(radio_key)
+    if chosen in TOUR_STEP_LABELS:
+        set_tour_step(TOUR_STEP_LABELS.index(chosen))
+
+
+def _launch_live_step_banner(step_idx: int) -> None:
+    st.session_state["tour_active"] = True
+    set_tour_step(step_idx, navigate_page=True)
+
+
+def _finish_tour_banner() -> None:
+    st.session_state["tour_active"] = False
+    st.session_state["tour_completed_notice"] = True
+
 
 def start_website_tour(*, navigate_to_step_page: bool = False) -> None:
     st.session_state["tour_active"] = True
-    st.session_state["tour_step_idx"] = 0
-    if navigate_to_step_page:
-        st.session_state["nav_page"] = TOUR_STEPS[0].target_page
+    st.session_state["tour_completed_notice"] = False
+    set_tour_step(0, navigate_page=navigate_to_step_page)
 
 
 def stop_website_tour() -> None:
@@ -122,47 +155,63 @@ def stop_website_tour() -> None:
 
 def render_guided_tour_banner() -> None:
     """Render an interactive top-of-page product walkthrough banner when the tour is active."""
+    if st.session_state.pop("tour_completed_notice", False):
+        st.success("Website tour completed! You are ready to discover and convert hotel leads.")
+
     if not st.session_state.get("tour_active", False):
         return
 
-    idx = int(st.session_state.get("tour_step_idx", 0))
-    idx = max(0, min(idx, len(TOUR_STEPS) - 1))
+    idx = max(0, min(int(st.session_state.get("tour_step_idx", 0)), len(TOUR_STEPS) - 1))
     step = TOUR_STEPS[idx]
     total = len(TOUR_STEPS)
 
     with st.container(border=True):
         top_left, top_right = st.columns([5, 1])
         top_left.markdown(f"### Guided Website Tour — Step {step.step_number} of {total}: {step.title}")
-        if top_right.button("Close Tour", key=f"tour_close_{idx}"):
-            stop_website_tour()
-            st.rerun()
+        top_right.button(
+            "Close Tour",
+            key=f"tour_close_{idx}",
+            on_click=stop_website_tour,
+        )
 
         st.progress((idx + 1) / total)
         st.markdown(f"**{step.headline}** — {step.what_it_does}")
         st.caption(f"Example (Hotel Nexus, Lucknow): {step.example_insight}")
 
         b1, b2, b3, b4 = st.columns([1, 1.5, 1, 2])
-        if b1.button("Previous", disabled=(idx == 0), key=f"tour_prev_{idx}"):
-            new_idx = idx - 1
-            st.session_state["tour_step_idx"] = new_idx
-            st.session_state["nav_page"] = TOUR_STEPS[new_idx].target_page
-            st.rerun()
+        b1.button(
+            "Previous",
+            disabled=(idx == 0),
+            key=f"tour_prev_{idx}",
+            on_click=set_tour_step,
+            args=(idx - 1,),
+            kwargs={"navigate_page": True},
+        )
 
-        if b2.button(f"Open '{step.target_page}'", key=f"tour_open_{idx}"):
-            st.session_state["nav_page"] = step.target_page
-            st.rerun()
+        b2.button(
+            f"Open '{step.target_page}'",
+            key=f"tour_open_{idx}",
+            on_click=set_tour_step,
+            args=(idx,),
+            kwargs={"navigate_page": True},
+        )
 
         if idx < total - 1:
-            if b3.button("Next Step", type="primary", key=f"tour_next_{idx}"):
-                new_idx = idx + 1
-                st.session_state["tour_step_idx"] = new_idx
-                st.session_state["nav_page"] = TOUR_STEPS[new_idx].target_page
-                st.rerun()
+            b3.button(
+                "Next Step",
+                type="primary",
+                key=f"tour_next_{idx}",
+                on_click=set_tour_step,
+                args=(idx + 1,),
+                kwargs={"navigate_page": True},
+            )
         else:
-            if b3.button("Finish Tour", type="primary", key=f"tour_finish_{idx}"):
-                stop_website_tour()
-                st.success("Website tour completed! You are ready to discover and convert hotel leads.")
-                st.rerun()
+            b3.button(
+                "Finish Tour",
+                type="primary",
+                key=f"tour_finish_{idx}",
+                on_click=_finish_tour_banner,
+            )
 
         with b4.expander("Step Checklist"):
             for item in step.action_checklist:
@@ -177,17 +226,22 @@ def render_tour_page(*, is_authenticated: bool = True) -> None:
         "using Hotel Nexus (Lucknow) as the live reference example."
     )
 
-    step_titles = [f"{s.step_number}. {s.title}" for s in TOUR_STEPS]
-    default_idx = max(0, min(int(st.session_state.get("tour_step_idx", 0)), len(TOUR_STEPS) - 1))
-    chosen = st.radio(
+    step_titles = list(TOUR_STEP_LABELS)
+    idx = max(0, min(int(st.session_state.get("tour_step_idx", 0)), len(TOUR_STEPS) - 1))
+    radio_key = "public_tour_step_radio" if not is_authenticated else "auth_tour_step_radio"
+    if radio_key not in st.session_state or st.session_state[radio_key] not in step_titles:
+        st.session_state[radio_key] = step_titles[idx]
+
+    st.radio(
         "Select a Tour Step",
         options=step_titles,
-        index=default_idx,
         horizontal=True,
-        key="public_tour_step_radio" if not is_authenticated else "auth_tour_step_radio",
+        key=radio_key,
+        on_change=_on_tour_radio_change,
+        kwargs={"radio_key": radio_key},
     )
-    idx = step_titles.index(chosen)
-    st.session_state["tour_step_idx"] = idx
+
+    idx = max(0, min(int(st.session_state.get("tour_step_idx", 0)), len(TOUR_STEPS) - 1))
     step = TOUR_STEPS[idx]
 
     with st.container(border=True):
@@ -204,24 +258,28 @@ def render_tour_page(*, is_authenticated: bool = True) -> None:
             st.info(step.example_insight)
 
         nav_col1, nav_col2, nav_col3 = st.columns([1, 1, 2])
-        if nav_col1.button("Previous Step", disabled=(idx == 0), key=f"page_prev_{is_authenticated}_{idx}"):
-            st.session_state["tour_step_idx"] = idx - 1
-            st.rerun()
-        if nav_col2.button(
+        nav_col1.button(
+            "Previous Step",
+            disabled=(idx == 0),
+            key=f"page_prev_{is_authenticated}_{idx}",
+            on_click=set_tour_step,
+            args=(idx - 1,),
+        )
+        nav_col2.button(
             "Next Step",
             disabled=(idx >= len(TOUR_STEPS) - 1),
             type="primary",
             key=f"page_next_{is_authenticated}_{idx}",
-        ):
-            st.session_state["tour_step_idx"] = idx + 1
-            st.rerun()
-        if is_authenticated and nav_col3.button(
-            f"Launch Live '{step.target_page}' Screen with Tour Banner",
-            key=f"page_launch_{idx}",
-        ):
-            st.session_state["tour_active"] = True
-            st.session_state["nav_page"] = step.target_page
-            st.rerun()
+            on_click=set_tour_step,
+            args=(idx + 1,),
+        )
+        if is_authenticated:
+            nav_col3.button(
+                f"Launch Live '{step.target_page}' Screen with Tour Banner",
+                key=f"page_launch_{idx}",
+                on_click=_launch_live_step_banner,
+                args=(idx,),
+            )
 
     st.markdown("#### End-to-End Value Chain")
     m1, m2, m3, m4 = st.columns(4)

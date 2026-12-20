@@ -148,17 +148,24 @@ def main() -> None:
         if user.get("is_super_admin"):
             nav_items.append("Super Admin")
 
-        if st.button("Start Website Tour", use_container_width=True):
-            start_website_tour(navigate_to_step_page=True)
-            st.rerun()
+        st.button(
+            "Start Website Tour",
+            use_container_width=True,
+            on_click=start_website_tour,
+            kwargs={"navigate_to_step_page": True},
+        )
 
         current_nav = st.session_state.get("nav_page", "Overview")
         if current_nav not in nav_items:
             current_nav = "Overview"
-        nav = st.radio("Navigation", nav_items, index=nav_items.index(current_nav))
-        if nav != current_nav:
-            st.session_state["nav_page"] = nav
-            st.rerun()
+        if (
+            "main_nav_radio" not in st.session_state
+            or st.session_state["main_nav_radio"] not in nav_items
+        ):
+            st.session_state["main_nav_radio"] = current_nav
+
+        nav = st.radio("Navigation", nav_items, key="main_nav_radio")
+        st.session_state["nav_page"] = nav
 
         st.divider()
         if st.button("Sign Out"):
