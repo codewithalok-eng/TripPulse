@@ -43,6 +43,9 @@ class AppSettings(BaseSettings):
     EMAIL_BACKEND: str = "django.core.mail.backends.console.EmailBackend"
     EMAIL_HOST: str = ""
     EMAIL_PORT: int = 587
+    EMAIL_USE_TLS: bool = True
+    EMAIL_USE_SSL: bool = False
+    EMAIL_TIMEOUT: int = 15
     EMAIL_HOST_USER: str = ""
     EMAIL_HOST_PASSWORD: str = ""
     DEFAULT_FROM_EMAIL: str = "noreply@trippulse.local"

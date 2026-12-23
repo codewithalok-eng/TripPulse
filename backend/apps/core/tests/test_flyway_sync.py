@@ -14,6 +14,7 @@ def test_flyway_sql_migrations_discovered_with_deterministic_checksum():
     versions = [m[0] for m in migrations]
     assert "1" in versions
     assert "2" in versions
+    assert "3" in versions
 
     sample_sql = migrations[1][2].read_text(encoding="utf-8")
     assert compute_flyway_checksum(sample_sql) == compute_flyway_checksum(sample_sql)

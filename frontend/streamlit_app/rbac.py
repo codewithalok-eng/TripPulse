@@ -59,10 +59,12 @@ def resolve_role_context(
         return RoleContext(
             role_code="UNASSIGNED",
             role_label="New Account (No Organization Yet)",
-            scope_summary="Create a new organization or accept a team invitation in the sidebar.",
+            scope_summary=(
+                "Create a new organization (assigns ORG_OWNER) or accept a team invitation."
+            ),
             permissions=frozenset(),
-            nav_items=("Website Tour",),
-            default_nav="Website Tour",
+            nav_items=("Account Onboarding", "Website Tour"),
+            default_nav="Account Onboarding",
             is_super_admin=False,
         )
 

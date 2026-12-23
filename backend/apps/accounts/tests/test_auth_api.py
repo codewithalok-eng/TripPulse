@@ -1,7 +1,10 @@
 import re
+import smtplib
 from datetime import timedelta
 
 import pytest
+from django.conf import settings
+from django.contrib.auth.hashers import identify_hasher, is_password_usable
 from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
@@ -14,6 +17,12 @@ from apps.accounts.tests.factories import UserFactory
 def _extract_token(body: str) -> str:
     match = re.search(r"Token:\s*(\S+)", body)
     assert match is not None, f"Token not found in email body: {body}"
+    return match.group(1)
+
+
+def _extract_otp(body: str) -> str:
+    match = re.search(r"Verification OTP:\s*(\d{6})", body)
+    assert match is not None, f"OTP not found in email body: {body}"
     return match.group(1)
 
 
@@ -177,3 +186,89 @@ def test_super_admin_can_deactivate_user_and_block_login(api_client):
     )
     assert login_blocked.status_code == status.HTTP_401_UNAUTHORIZED
     assert User.objects.get(id=regular.id).is_active is False
+
+
+@pytest.mark.django_db
+def test_password_stored_as_argon2_hash_and_email_otp_verification_with_lockout(
+    api_client, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        reg = api_client.post(
+            reverse("accounts:register"),
+            {
+                "email": "guptaalok653@gmail.com",
+                "password": "StrongHotelPass!2026",
+                "full_name": "Alok Gupta",
+            },
+            format="json",
+        )
+    assert reg.status_code == status.HTTP_201_CREATED
+    user = User.objects.get(email="guptaalok653@gmail.com")
+    assert user.password != "StrongHotelPass!2026"
+    assert is_password_usable(user.password)
+    assert identify_hasher(user.password) is not None
+    assert user.check_password("StrongHotelPass!2026")
+    from config.settings import base as base_settings
+
+    assert base_settings.PASSWORD_HASHERS[0].endswith("Argon2PasswordHasher")
+
+    assert len(mail.outbox) == 1
+    otp = _extract_otp(mail.outbox[0].body)
+    wrong_otp = "000000" if otp != "000000" else "999999"
+
+    # Wrong OTP increments failed_attempts and locks out after MAX_OTP_ATTEMPTS (5)
+    verify_url = reverse("accounts:verify-email")
+    for _ in range(EmailVerificationToken.MAX_OTP_ATTEMPTS):
+        bad = api_client.post(
+            verify_url,
+            {"email": "guptaalok653@gmail.com", "otp": wrong_otp},
+            format="json",
+        )
+        assert bad.status_code == status.HTTP_400_BAD_REQUEST
+
+    # Even the previously valid OTP is now blocked due to too many attempts
+    locked = api_client.post(
+        verify_url,
+        {"email": "guptaalok653@gmail.com", "otp": otp},
+        format="json",
+    )
+    assert locked.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Too many failed OTP attempts" in locked.data["error"]["message"]
+
+    # Resend issues a fresh OTP that verifies the email cleanly
+    with django_capture_on_commit_callbacks(execute=True):
+        resend = api_client.post(
+            reverse("accounts:resend-verification"),
+            {"email": "guptaalok653@gmail.com"},
+            format="json",
+        )
+    assert resend.status_code == status.HTTP_200_OK
+    assert len(mail.outbox) == 2
+    fresh_otp = _extract_otp(mail.outbox[1].body)
+
+    ok = api_client.post(
+        verify_url,
+        {"email": "guptaalok653@gmail.com", "otp": fresh_otp},
+        format="json",
+    )
+    assert ok.status_code == status.HTTP_200_OK
+    assert ok.data["is_email_verified"] is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_smtp_tls_settings_wired_and_smtp_failure_returns_clean_502(api_client, monkeypatch):
+    assert hasattr(settings, "EMAIL_USE_TLS")
+    assert hasattr(settings, "EMAIL_USE_SSL")
+    assert hasattr(settings, "EMAIL_TIMEOUT")
+
+    def _boom(*args, **kwargs):
+        raise smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+
+    monkeypatch.setattr("apps.accounts.services.send_mail", _boom)
+    resp = api_client.post(
+        reverse("accounts:register"),
+        {"email": "smtpfail@hotel.test", "password": "StrongHotelPass!2026"},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_502_BAD_GATEWAY
+    assert resp.data["error"]["code"] == "EMAIL_DELIVERY_FAILED"

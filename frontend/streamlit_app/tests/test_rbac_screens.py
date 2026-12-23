@@ -156,3 +156,101 @@ render_team_page(client, organization_id="org-1", actor_role_code="ORG_OWNER")
     at_team = AppTest.from_string(team_script).run()
     assert not at_team.exception
     assert at_team.header[0].value == "Team Members & Staff Invitations"
+
+
+def test_signup_ui_surfaces_validation_errors_and_unassigned_onboarding(monkeypatch):
+    from pathlib import Path
+
+    import httpx
+    import respx
+
+    monkeypatch.setenv("API_BASE_URL", "http://api.test/api/v1")
+    app_path = str(Path(__file__).resolve().parents[1] / "app.py")
+
+    with respx.mock(assert_all_called=False) as router:
+        router.post("http://api.test/api/v1/auth/register/").mock(
+            side_effect=[
+                httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": "INVALID",
+                            "message": "Request validation failed.",
+                            "details": {"password": ["Ensure this field has at least 10 characters."]},
+                        }
+                    },
+                ),
+                httpx.Response(
+                    201,
+                    json={"id": "u-new", "email": "new@hotel.test", "is_email_verified": False},
+                ),
+            ]
+        )
+        router.post("http://api.test/api/v1/auth/resend-verification/").mock(
+            return_value=httpx.Response(200, json={"message": "Verification resent."})
+        )
+        router.post("http://api.test/api/v1/auth/verify-email/").mock(
+            return_value=httpx.Response(200, json={"email": "new@hotel.test", "is_email_verified": True})
+        )
+
+        at = AppTest.from_file(app_path).run()
+        assert not at.exception
+        # First registration attempt fails validation and surfaces the password field message.
+        full_name_box = next(w for w in at.text_input if w.label == "Full Name")
+        email_box = next(w for w in at.text_input if w.label == "Email")
+        pass_box = next(w for w in at.text_input if w.label.startswith("Password (min 10"))
+        full_name_box.set_value("Aarav Test")
+        email_box.set_value("new@hotel.test")
+        pass_box.set_value("short")
+        reg_btn = next(b for b in at.button if b.label == "Register")
+        reg_btn.click().run()
+        assert any("password: Ensure this field has at least 10 characters." in e.value for e in at.error)
+
+        # Second registration attempt succeeds and pre-fills pending_verify_email for OTP & resend.
+        full_name_box = next(w for w in at.text_input if w.label == "Full Name")
+        email_box = next(w for w in at.text_input if w.label == "Email")
+        pass_box = next(w for w in at.text_input if w.label.startswith("Password (min 10"))
+        full_name_box.set_value("Aarav Test")
+        email_box.set_value("new@hotel.test")
+        pass_box.set_value("StrongPassword!2026")
+        next(b for b in at.button if b.label == "Register").click().run()
+        assert any("Account registered!" in s.value for s in at.success)
+        assert at.session_state["pending_verify_email"] == "new@hotel.test"
+
+        # 6-digit OTP verification submits cleanly.
+        otp_box = next(w for w in at.text_input if w.label == "6-Digit Verification OTP")
+        otp_box.set_value("123456")
+        next(b for b in at.button if b.label == "Verify OTP").click().run()
+        assert any("Email verified!" in s.value for s in at.success)
+
+        # Resend verification submits cleanly.
+        next(b for b in at.button if b.label == "Resend Verification Email").click().run()
+        assert any("Verification resent." in s.value for s in at.success)
+
+
+def test_unassigned_user_sees_main_onboarding_cards_for_org_owner_or_invite(monkeypatch):
+    from pathlib import Path
+
+    import httpx
+    import respx
+
+    monkeypatch.setenv("API_BASE_URL", "http://api.test/api/v1")
+    app_path = str(Path(__file__).resolve().parents[1] / "app.py")
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get("http://api.test/api/v1/organizations/me/").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        at = AppTest.from_file(app_path)
+        at.session_state["access_token"] = "acc-1"
+        at.session_state["refresh_token"] = "ref-1"
+        at.session_state["user"] = {
+            "id": "u-new",
+            "email": "new@hotel.test",
+            "full_name": "New Owner",
+            "is_super_admin": False,
+        }
+        at.run()
+        assert not at.exception
+        assert any("UNASSIGNED" in i.value for i in at.info)
+        assert any("Finish Account Onboarding" in s.value for s in at.subheader)

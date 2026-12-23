@@ -20,6 +20,11 @@ def generate_raw_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def generate_otp_code() -> str:
+    """Generate a cryptographically random 6-digit verification OTP."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
 class UserManager(BaseUserManager["User"]):
     """Custom user manager authenticating by email instead of username."""
 
@@ -79,7 +84,9 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
 
 
 class EmailVerificationToken(BaseModel):
-    """Single-use hashed token for verifying a user's email address."""
+    """Single-use hashed token and 6-digit OTP for verifying a user's email address."""
+
+    MAX_OTP_ATTEMPTS = 5
 
     user = models.ForeignKey(
         User,
@@ -87,6 +94,8 @@ class EmailVerificationToken(BaseModel):
         related_name="email_verification_tokens",
     )
     token_hash = models.CharField(max_length=64, unique=True)
+    otp_hash = models.CharField(max_length=64, blank=True, default="")
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
 

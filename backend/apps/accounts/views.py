@@ -54,7 +54,11 @@ class VerifyEmailView(APIView):
     def post(self, request: Request) -> Response:
         serializer = VerifyEmailRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = verify_email(token=serializer.validated_data["token"])
+        user = verify_email(
+            token=serializer.validated_data["token"],
+            email=serializer.validated_data["email"],
+            otp=serializer.validated_data["otp"],
+        )
         return Response(UserPublicSerializer(user).data, status=status.HTTP_200_OK)
 
 

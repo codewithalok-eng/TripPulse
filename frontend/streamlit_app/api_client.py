@@ -7,11 +7,37 @@ import httpx
 class APIError(Exception):
     """Structured error raised when the Django REST API returns a non-2xx response."""
 
-    def __init__(self, status_code: int, message: str, code: str = "API_ERROR") -> None:
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        code: str = "API_ERROR",
+        details: Any = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.code = code
+        self.details = details
+
+
+def _format_error_details(details: Any) -> str:
+    """Convert DRF field error details into a concise human-readable string."""
+    if isinstance(details, dict):
+        parts: list[str] = []
+        for field, value in details.items():
+            if isinstance(value, list):
+                joined = "; ".join(str(item) for item in value)
+                parts.append(joined if field == "non_field_errors" else f"{field}: {joined}")
+            elif isinstance(value, dict):
+                nested = _format_error_details(value)
+                parts.append(f"{field}: {nested}" if nested else str(field))
+            else:
+                parts.append(f"{field}: {value}")
+        return " | ".join(parts)
+    if isinstance(details, list):
+        return "; ".join(str(item) for item in details)
+    return str(details) if details else ""
 
 
 class BackendAPIClient:
@@ -51,21 +77,35 @@ class BackendAPIClient:
 
         if isinstance(payload, dict) and "error" in payload and isinstance(payload["error"], dict):
             err = payload["error"]
+            base_msg = str(err.get("message") or payload)
+            details = err.get("details")
+            formatted_details = _format_error_details(details)
+            # Surface field-level validation issues rather than hiding them behind a generic banner.
+            if formatted_details and base_msg == "Request validation failed.":
+                message = formatted_details
+            elif formatted_details and formatted_details not in base_msg:
+                message = f"{base_msg} ({formatted_details})"
+            else:
+                message = base_msg
             raise APIError(
                 response.status_code,
-                str(err.get("message") or payload),
+                message,
                 code=str(err.get("code") or "API_ERROR"),
+                details=details,
             )
         raise APIError(response.status_code, str(payload))
 
     def _try_refresh_access_token(self) -> bool:
         if not self.refresh_token:
             return False
-        resp = httpx.post(
-            f"{self.base_url}/auth/token/refresh/",
-            json={"refresh": self.refresh_token},
-            timeout=self.timeout,
-        )
+        try:
+            resp = httpx.post(
+                f"{self.base_url}/auth/token/refresh/",
+                json={"refresh": self.refresh_token},
+                timeout=self.timeout,
+            )
+        except httpx.HTTPError:
+            return False
         if resp.status_code != 200:
             return False
         data = resp.json()
@@ -90,15 +130,7 @@ class BackendAPIClient:
             if params
             else None
         )
-        response = httpx.request(
-            method,
-            url,
-            headers=self._headers(extra_headers),
-            params=clean_params,
-            json=json_body,
-            timeout=self.timeout,
-        )
-        if response.status_code == 401 and self._try_refresh_access_token():
+        try:
             response = httpx.request(
                 method,
                 url,
@@ -107,6 +139,21 @@ class BackendAPIClient:
                 json=json_body,
                 timeout=self.timeout,
             )
+            if response.status_code == 401 and self._try_refresh_access_token():
+                response = httpx.request(
+                    method,
+                    url,
+                    headers=self._headers(extra_headers),
+                    params=clean_params,
+                    json=json_body,
+                    timeout=self.timeout,
+                )
+        except httpx.HTTPError as exc:
+            raise APIError(
+                503,
+                f"Unable to reach TripPulse API at {self.base_url}: {exc}",
+                code="API_UNREACHABLE",
+            ) from exc
 
         if response.status_code >= 400:
             self._raise_api_error(response)
@@ -130,8 +177,24 @@ class BackendAPIClient:
             json_body={"email": email, "password": password, "full_name": full_name},
         )
 
-    def verify_email(self, *, token: str) -> dict[str, Any]:
-        return self._request("POST", "/auth/verify-email/", json_body={"token": token})
+    def verify_email(
+        self,
+        *,
+        token: str = "",
+        email: str = "",
+        otp: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if token.strip():
+            payload["token"] = token.strip()
+        if email.strip():
+            payload["email"] = email.strip()
+        if otp.strip():
+            payload["otp"] = otp.strip()
+        return self._request("POST", "/auth/verify-email/", json_body=payload)
+
+    def resend_verification(self, *, email: str) -> dict[str, Any]:
+        return self._request("POST", "/auth/resend-verification/", json_body={"email": email})
 
     def login(self, *, email: str, password: str) -> dict[str, Any]:
         data = self._request(

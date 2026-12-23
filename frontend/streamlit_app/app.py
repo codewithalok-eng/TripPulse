@@ -46,6 +46,46 @@ def _sync_client_tokens(client: BackendAPIClient) -> None:
     st.session_state["organization_id"] = client.organization_id
 
 
+def _render_onboarding_forms(client: BackendAPIClient, *, prefix: str) -> None:
+    """Render Create Organization (ORG_OWNER) and Accept Invitation forms."""
+    with st.form(f"{prefix}_create_org"):
+        st.markdown("#### Create Organization (`ORG_OWNER`)")
+        st.caption(
+            "Start a new hospitality tenant. You will automatically become its Organization Owner."
+        )
+        org_name = st.text_input("Organization Name", placeholder="Nexus Hospitality")
+        if st.form_submit_button("Create Organization", type="primary"):
+            if not org_name.strip():
+                st.error("Organization Name is required.")
+            else:
+                try:
+                    org = client.create_organization(name=org_name.strip())
+                    st.session_state["organization_id"] = org["id"]
+                    st.rerun()
+                except APIError as exc:
+                    st.error(exc.message)
+
+    with st.form(f"{prefix}_accept_invite"):
+        st.markdown("#### Accept Team Invitation")
+        st.caption(
+            "Join an existing organization with the role assigned by your Owner/Admin "
+            "(`ORG_ADMIN`, `HOTEL_MANAGER`, or `HOTEL_SALES_EXEC`)."
+        )
+        inv_token = st.text_input("Invitation Token")
+        if st.form_submit_button("Accept Invitation"):
+            if not inv_token.strip():
+                st.error("Invitation Token is required.")
+            else:
+                try:
+                    membership = client.accept_invitation(token=inv_token.strip())
+                    client.organization_id = membership["organization"]
+                    st.session_state["organization_id"] = membership["organization"]
+                    st.success("Joined organization!")
+                    st.rerun()
+                except APIError as exc:
+                    st.error(exc.message)
+
+
 def _render_auth_screen(client: BackendAPIClient) -> None:
     """Render public Sign In, Registration, Email Verification, and Website Tour tabs."""
     st.title("TripPulse — AI Hotel Lead Intelligence & Business Development SaaS")
@@ -73,6 +113,11 @@ def _render_auth_screen(client: BackendAPIClient) -> None:
                     st.rerun()
                 except APIError as exc:
                     st.error(f"{exc.code}: {exc.message}")
+                    if exc.code == "EMAIL_NOT_VERIFIED":
+                        st.info(
+                            "Verify your email on the **Verify Email** tab first "
+                            "(or resend the verification token there)."
+                        )
         with st.expander("Role-Wise Demo Accounts (Local Testing | Password: DemoPass!2026)"):
             st.markdown(
                 "- **SaaS Super Admin** (`is_super_admin`): `admin@trippulse.demo` — Platform console, all orgs & all hotels\n"
@@ -81,25 +126,94 @@ def _render_auth_screen(client: BackendAPIClient) -> None:
                 "- **Second Tenant Org Owner** (`ORG_OWNER`): `owner@awadhstays.demo` — Awadh Palace Inn (Ayodhya)"
             )
 
-    with tab_register, st.form("register_form"):
-        full_name = st.text_input("Full Name")
-        reg_email = st.text_input("Email")
-        reg_pass = st.text_input("Password (min 10 chars)", type="password")
-        if st.form_submit_button("Register"):
-            try:
-                client.register(email=reg_email, password=reg_pass, full_name=full_name)
-                st.success("Account registered. Check your verification email and verify on the next tab.")
-            except APIError as exc:
-                st.error(exc.message)
+    with tab_register:
+        st.info(
+            "**Role on Signup:** New self-registered accounts start with **no organization role** "
+            "(`UNASSIGNED`). After verifying your email and signing in, **creating an organization** "
+            "assigns **`ORG_OWNER`**, while **accepting an invitation** assigns the invited role "
+            "(`ORG_ADMIN`, `HOTEL_MANAGER`, or `HOTEL_SALES_EXEC`)."
+        )
+        with st.form("register_form"):
+            full_name = st.text_input("Full Name")
+            reg_email = st.text_input("Email")
+            reg_pass = st.text_input(
+                "Password (min 10 chars, avoid common passwords)",
+                type="password",
+            )
+            if st.form_submit_button("Register", type="primary"):
+                cleaned_email = reg_email.strip()
+                if not cleaned_email or not reg_pass:
+                    st.error("Email and password are required.")
+                else:
+                    try:
+                        client.register(
+                            email=cleaned_email,
+                            password=reg_pass,
+                            full_name=full_name.strip(),
+                        )
+                        st.session_state["pending_verify_email"] = cleaned_email
+                        st.success(
+                            "Account registered! Check your email for the 6-digit OTP or token, "
+                            "then verify on the **Verify Email** tab before signing in."
+                        )
+                        st.caption(
+                            "Local dev note: if `EMAIL_BACKEND=console.EmailBackend` is set in `.env`, "
+                            "emails print in the Django backend terminal instead of sending via SMTP."
+                        )
+                    except APIError as exc:
+                        st.error(f"{exc.code}: {exc.message}")
 
-    with tab_verify, st.form("verify_form"):
-        token = st.text_input("Verification Token")
-        if st.form_submit_button("Verify Email"):
-            try:
-                client.verify_email(token=token)
-                st.success("Email verified! You can now sign in.")
-            except APIError as exc:
-                st.error(exc.message)
+    with tab_verify:
+        query_token = str(st.query_params.get("token", "")).strip()
+        with st.form("verify_otp_form"):
+            st.markdown("#### Verify with 6-Digit Email OTP")
+            otp_email = st.text_input(
+                "Registered Email",
+                value=st.session_state.get("pending_verify_email", ""),
+            )
+            otp_code = st.text_input("6-Digit Verification OTP", max_chars=12)
+            if st.form_submit_button("Verify OTP", type="primary"):
+                if not otp_email.strip() or not otp_code.strip():
+                    st.error("Both Registered Email and 6-Digit OTP are required.")
+                else:
+                    try:
+                        client.verify_email(email=otp_email.strip(), otp=otp_code.strip())
+                        st.success("Email verified! You can now sign in on the **Sign In** tab.")
+                    except APIError as exc:
+                        st.error(f"{exc.code}: {exc.message}")
+
+        with st.form("verify_form"):
+            st.markdown("#### Or Verify with Token")
+            token = st.text_input("Verification Token", value=query_token)
+            if st.form_submit_button("Verify Token"):
+                if not token.strip():
+                    st.error("Verification Token is required.")
+                else:
+                    try:
+                        client.verify_email(token=token.strip())
+                        st.success("Email verified! You can now sign in on the **Sign In** tab.")
+                    except APIError as exc:
+                        st.error(f"{exc.code}: {exc.message}")
+
+        with st.form("resend_verify_form"):
+            st.markdown("#### Need a fresh verification OTP or token?")
+            st.caption(
+                "With `EMAIL_BACKEND=smtp.EmailBackend`, this sends a real email to your inbox; "
+                "with `console.EmailBackend`, it prints to the Django backend terminal."
+            )
+            resend_email = st.text_input(
+                "Email to Resend",
+                value=st.session_state.get("pending_verify_email", ""),
+            )
+            if st.form_submit_button("Resend Verification Email"):
+                if not resend_email.strip():
+                    st.error("Enter the email address you registered with.")
+                else:
+                    try:
+                        resp = client.resend_verification(email=resend_email.strip())
+                        st.success(resp.get("message", "Verification email dispatched."))
+                    except APIError as exc:
+                        st.error(f"{exc.code}: {exc.message}")
 
     with tab_tour:
         render_tour_page(is_authenticated=False)
@@ -138,26 +252,8 @@ def main() -> None:
             st.session_state["organization_id"] = active_membership["organization"]["id"]
             client.organization_id = st.session_state["organization_id"]
         elif not user.get("is_super_admin"):
-            st.warning("No organization found. Create one or accept an invite:")
-            with st.form("sidebar_create_org"):
-                org_name = st.text_input("Organization Name", placeholder="Nexus Hospitality")
-                if st.form_submit_button("Create Organization"):
-                    try:
-                        org = client.create_organization(name=org_name)
-                        st.session_state["organization_id"] = org["id"]
-                        st.rerun()
-                    except APIError as exc:
-                        st.error(exc.message)
-            with st.form("sidebar_accept_invite"):
-                inv_token = st.text_input("Invitation Token")
-                if st.form_submit_button("Accept Invitation"):
-                    try:
-                        membership = client.accept_invitation(token=inv_token)
-                        st.session_state["organization_id"] = membership["organization"]
-                        st.success("Joined organization!")
-                        st.rerun()
-                    except APIError as exc:
-                        st.error(exc.message)
+            st.warning("No organization yet. Complete onboarding on the main screen or below:")
+            _render_onboarding_forms(client, prefix="sidebar")
 
         role_ctx = resolve_role_context(user=user, active_membership=active_membership)
         st.info(f"**Logged in as:** {role_ctx.role_label} (`{role_ctx.role_code}`)")
@@ -212,7 +308,12 @@ def main() -> None:
         return
 
     if not st.session_state.get("organization_id"):
-        st.info("Create or join an organization in the sidebar to begin.")
+        st.subheader("Welcome to TripPulse — Finish Account Onboarding")
+        st.info(
+            "Your account is verified and signed in, and currently has no organization membership "
+            "(`UNASSIGNED`). Choose one of the two options below to get your role:"
+        )
+        _render_onboarding_forms(client, prefix="main")
         return
 
     if nav == "Overview":

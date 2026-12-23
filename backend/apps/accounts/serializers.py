@@ -26,7 +26,22 @@ class RegisterRequestSerializer(serializers.Serializer):
 
 
 class VerifyEmailRequestSerializer(serializers.Serializer):
-    token = serializers.CharField(max_length=255)
+    token = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    email = serializers.EmailField(max_length=255, required=False, allow_blank=True, default="")
+    otp = serializers.CharField(max_length=12, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, str]) -> dict[str, str]:
+        token = attrs.get("token", "").strip()
+        email = attrs.get("email", "").strip()
+        otp = attrs.get("otp", "").strip()
+        if not token and not (email and otp):
+            raise serializers.ValidationError(
+                "Provide either a verification token or both email and 6-digit OTP."
+            )
+        attrs["token"] = token
+        attrs["email"] = email
+        attrs["otp"] = otp
+        return attrs
 
 
 class ResendVerificationRequestSerializer(serializers.Serializer):

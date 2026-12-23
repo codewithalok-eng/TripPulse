@@ -71,3 +71,46 @@ def test_api_client_raises_structured_api_error_and_downloads_excel_bytes():
     )
     data = client.download_excel_export("exp-1")
     assert data.startswith(b"PK\x03\x04")
+
+
+@respx.mock
+def test_api_client_surfaces_validation_details_network_errors_and_resend():
+    client = BackendAPIClient(base_url="http://api.test/api/v1")
+
+    respx.post("http://api.test/api/v1/auth/register/").mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "INVALID",
+                    "message": "Request validation failed.",
+                    "details": {"password": ["Ensure this field has at least 10 characters."]},
+                }
+            },
+        )
+    )
+    with pytest.raises(APIError) as exc_info:
+        client.register(email="new@hotel.test", password="short", full_name="Test")
+    assert exc_info.value.code == "INVALID"
+    assert "password: Ensure this field has at least 10 characters." in exc_info.value.message
+
+    respx.post("http://api.test/api/v1/auth/resend-verification/").mock(
+        return_value=httpx.Response(200, json={"message": "Verification link sent."})
+    )
+    resend_resp = client.resend_verification(email="new@hotel.test")
+    assert resend_resp["message"] == "Verification link sent."
+
+    otp_route = respx.post("http://api.test/api/v1/auth/verify-email/").mock(
+        return_value=httpx.Response(200, json={"email": "new@hotel.test", "is_email_verified": True})
+    )
+    otp_resp = client.verify_email(email="new@hotel.test", otp="123456")
+    assert otp_resp["is_email_verified"] is True
+    assert b'"otp":"123456"' in otp_route.calls[0].request.content
+
+    respx.post("http://api.test/api/v1/auth/register/").mock(
+        side_effect=httpx.ConnectError("Connection refused")
+    )
+    with pytest.raises(APIError) as conn_exc:
+        client.register(email="new@hotel.test", password="StrongPassword!2026")
+    assert conn_exc.value.status_code == 503
+    assert conn_exc.value.code == "API_UNREACHABLE"

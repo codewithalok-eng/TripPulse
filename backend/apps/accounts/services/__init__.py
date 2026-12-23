@@ -1,3 +1,6 @@
+import logging
+import secrets
+import smtplib
 from uuid import UUID
 
 from django.contrib.auth import authenticate
@@ -5,6 +8,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -15,11 +19,14 @@ from apps.accounts.models import (
     EmailVerificationToken,
     PasswordResetToken,
     User,
+    generate_otp_code,
     generate_raw_token,
     hash_token,
 )
 from common.exceptions import ApplicationError
 from config.settings.env import env
+
+logger = logging.getLogger(__name__)
 
 
 class AuthenticationError(ApplicationError):
@@ -40,6 +47,30 @@ class InvalidTokenError(ApplicationError):
     default_code = "INVALID_OR_EXPIRED_TOKEN"
 
 
+class EmailDeliveryError(ApplicationError):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    default_detail = (
+        "Unable to send verification email. Verify SMTP settings "
+        "(EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD)."
+    )
+    default_code = "EMAIL_DELIVERY_FAILED"
+
+
+def _send_email_or_raise(*, subject: str, message: str, recipient_email: str) -> None:
+    """Dispatch an email via Django's configured backend and wrap SMTP/network errors cleanly."""
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=env.DEFAULT_FROM_EMAIL,
+            recipient_list=[recipient_email],
+            fail_silently=False,
+        )
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.exception("Email delivery failed for recipient %s", recipient_email)
+        raise EmailDeliveryError() from exc
+
+
 def _validate_user_password(password: str, user: User | None = None) -> None:
     try:
         validate_password(password, user=user)
@@ -47,31 +78,32 @@ def _validate_user_password(password: str, user: User | None = None) -> None:
         raise ValidationError({"password": list(exc.messages)}) from exc
 
 
-def _issue_verification_token(user: User) -> str:
+def _issue_verification_token(user: User) -> tuple[str, str]:
     now = timezone.now()
     EmailVerificationToken.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
     raw_token = generate_raw_token()
+    raw_otp = generate_otp_code()
     EmailVerificationToken.objects.create(
         user=user,
         token_hash=hash_token(raw_token),
+        otp_hash=hash_token(f"{user.email}:{raw_otp}"),
         expires_at=EmailVerificationToken.default_expiry(),
     )
-    return raw_token
+    return raw_token, raw_otp
 
 
-def _send_verification_email(user: User, raw_token: str) -> None:
-    verify_url = f"{env.FRONTEND_BASE_URL.rstrip('/')}/verify-email?token={raw_token}"
-    send_mail(
+def _send_verification_email(user: User, raw_token: str, raw_otp: str) -> None:
+    verify_url = f"{env.FRONTEND_BASE_URL.rstrip('/')}/?token={raw_token}"
+    _send_email_or_raise(
         subject="Verify your TripPulse account",
         message=(
             f"Hello {user.full_name or user.email},\n\n"
-            f"Please verify your email using this token or link:\n"
+            f"Verify your TripPulse account using the 6-digit OTP or verification token below:\n"
+            f"Verification OTP: {raw_otp}\n"
             f"Token: {raw_token}\n"
             f"Link: {verify_url}\n"
         ),
-        from_email=env.DEFAULT_FROM_EMAIL,
-        recipient_list=[user.email],
-        fail_silently=False,
+        recipient_email=user.email,
     )
 
 
@@ -92,23 +124,61 @@ def register_user(*, email: str, password: str, full_name: str = "") -> User:
         is_active=True,
         is_email_verified=False,
     )
-    raw_token = _issue_verification_token(user)
-    transaction.on_commit(lambda: _send_verification_email(user, raw_token))
+    raw_token, raw_otp = _issue_verification_token(user)
+    transaction.on_commit(lambda: _send_verification_email(user, raw_token, raw_otp))
     return user
 
 
-@transaction.atomic
-def verify_email(*, token: str) -> User:
-    """Validate an email verification token and mark the user's email verified."""
+def verify_email(*, token: str = "", email: str = "", otp: str = "") -> User:
+    """Validate an email verification token or 6-digit OTP and mark the user verified."""
+    cleaned_token = token.strip()
+    if cleaned_token:
+        with transaction.atomic():
+            token_obj = (
+                EmailVerificationToken.objects.select_for_update()
+                .select_related("user")
+                .filter(token_hash=hash_token(cleaned_token), used_at__isnull=True)
+                .first()
+            )
+            if token_obj is None or token_obj.is_expired:
+                raise InvalidTokenError("Email verification token is invalid or has expired.")
+            return _mark_verification_consumed(token_obj)
+
+    normalized_email = User.objects.normalize_email(email).lower()
+    cleaned_otp = otp.strip()
     token_obj = (
-        EmailVerificationToken.objects.select_for_update()
-        .select_related("user")
-        .filter(token_hash=hash_token(token), used_at__isnull=True)
+        EmailVerificationToken.objects.select_related("user")
+        .filter(user__email=normalized_email, used_at__isnull=True)
+        .order_by("-created_at")
         .first()
     )
-    if token_obj is None or token_obj.is_expired:
-        raise InvalidTokenError("Email verification token is invalid or has expired.")
+    if token_obj is None or token_obj.is_expired or not token_obj.otp_hash:
+        raise InvalidTokenError("Email verification OTP is invalid or has expired.")
+    if token_obj.failed_attempts >= EmailVerificationToken.MAX_OTP_ATTEMPTS:
+        raise InvalidTokenError(
+            "Too many failed OTP attempts. Please request a new verification email."
+        )
 
+    expected_otp_hash = hash_token(f"{normalized_email}:{cleaned_otp}")
+    if not secrets.compare_digest(token_obj.otp_hash, expected_otp_hash):
+        EmailVerificationToken.objects.filter(pk=token_obj.pk).update(
+            failed_attempts=F("failed_attempts") + 1
+        )
+        raise InvalidTokenError("Email verification OTP is invalid or has expired.")
+
+    with transaction.atomic():
+        locked = (
+            EmailVerificationToken.objects.select_for_update()
+            .select_related("user")
+            .filter(pk=token_obj.pk, used_at__isnull=True)
+            .first()
+        )
+        if locked is None or locked.is_expired:
+            raise InvalidTokenError("Email verification OTP is invalid or has expired.")
+        return _mark_verification_consumed(locked)
+
+
+def _mark_verification_consumed(token_obj: EmailVerificationToken) -> User:
     now = timezone.now()
     token_obj.used_at = now
     token_obj.save(update_fields=["used_at", "updated_at"])
@@ -127,8 +197,8 @@ def resend_verification_email(*, email: str) -> None:
     user = User.objects.filter(email=normalized_email, is_active=True).first()
     if user is None or user.is_email_verified:
         return
-    raw_token = _issue_verification_token(user)
-    transaction.on_commit(lambda: _send_verification_email(user, raw_token))
+    raw_token, raw_otp = _issue_verification_token(user)
+    transaction.on_commit(lambda: _send_verification_email(user, raw_token, raw_otp))
 
 
 def login_user(*, email: str, password: str) -> dict[str, object]:
@@ -185,7 +255,7 @@ def request_password_reset(*, email: str) -> None:
 
     reset_url = f"{env.FRONTEND_BASE_URL.rstrip('/')}/reset-password?token={raw_token}"
     transaction.on_commit(
-        lambda: send_mail(
+        lambda: _send_email_or_raise(
             subject="Reset your TripPulse password",
             message=(
                 f"Hello {user.full_name or user.email},\n\n"
@@ -193,9 +263,7 @@ def request_password_reset(*, email: str) -> None:
                 f"Token: {raw_token}\n"
                 f"Link: {reset_url}\n"
             ),
-            from_email=env.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-            fail_silently=False,
+            recipient_email=user.email,
         )
     )
 
